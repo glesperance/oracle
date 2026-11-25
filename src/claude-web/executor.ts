@@ -274,6 +274,27 @@ async function readPicker(ui: Ui): Promise<string | null> {
   return ui.evaluate<string | null>(`${ui.q(SEL.modelPicker)}?.getAttribute('aria-label')??null`);
 }
 
+async function waitForRow(ui: Required<Ui>, text: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await ui.evaluate<boolean>(`!!(${ui.menuRow(text)})`)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
+}
+
+/** Open the model picker until `text` is a visible menu row; the menu can render late. */
+async function openMenuRow(ui: Required<Ui>, text: string, log: BrowserLogger): Promise<void> {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if (await waitForRow(ui, text, 250)) return;
+    await ui.click(ui.q(SEL.modelPicker), "model picker");
+    if (await waitForRow(ui, text, 5_000)) return;
+    log(`[claude-web] Model menu did not show "${text}" (attempt ${attempt}); retrying.`);
+    await ui.escape();
+  }
+  throw new Error(`claude.ai control not found: model row "${text}"`);
+}
+
 async function selectModel(
   target: ClaudeModelTarget,
   ui: Required<Ui>,
@@ -285,10 +306,11 @@ async function selectModel(
     log(`[claude-web] Model already ${requested}.`);
     return evidence(requested, before, "already-selected");
   }
-  await ui.click(ui.q(SEL.modelPicker), "model picker");
+  await openMenuRow(ui, target.model, log);
   await ui.click(ui.menuRow(target.model), `model row "${target.model}"`);
-  await ui.click(ui.q(SEL.modelPicker), "model picker");
+  await openMenuRow(ui, "Effort", log);
   await ui.click(ui.menuRow("Effort"), "effort submenu");
+  await waitForRow(ui, target.effort, 5_000);
   await ui.click(ui.menuRow(target.effort), `effort "${target.effort}"`);
   await ui.escape();
   const after = await readPicker(ui);
