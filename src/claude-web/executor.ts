@@ -162,6 +162,17 @@ export function createClaudeWebExecutor(
         );
       }
       await click(q(SEL.send), "send button");
+      await delay(5_000);
+      const stillTyped = await evaluate<number>(`(${composer}?.innerText||'').trim().length`);
+      if (stillTyped > 0 && !(await evaluate<string>("location.href")).includes("/chat/")) {
+        // The pointer click did not send. Record what sits over the button, then
+        // send through the button's own click handler.
+        const over = await evaluate<string>(
+          `(()=>{const b=${q(SEL.send)};if(!b)return 'no send button';const r=b.getBoundingClientRect();const e=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return JSON.stringify({rect:[r.x,r.y,r.width,r.height],viewport:[innerWidth,innerHeight],hit:e?e.outerHTML.slice(0,300):null,isButton:!!e&&(e===b||b.contains(e))})})()`,
+        );
+        log(`[claude-web] Send click did not submit; element at the button: ${over}`);
+        await evaluate<boolean>(`(()=>{const b=${q(SEL.send)};if(!b)return false;b.click();return true})()`);
+      }
 
       let conversationUrl = "";
       for (let i = 0; i < 60 && !conversationUrl.includes("/chat/"); i += 1) {
@@ -169,6 +180,11 @@ export function createClaudeWebExecutor(
         conversationUrl = await evaluate<string>("location.href");
       }
       if (!conversationUrl.includes("/chat/")) {
+        // Say what the page shows: a limit banner, a dialog, or a dead send button.
+        const page = await evaluate<string>(
+          `(()=>{const t=s=>[...document.querySelectorAll(s)].map(e=>e.innerText.trim().replace(/\\s+/g,' ')).filter(Boolean).join(' | ').slice(0,400);const b=${q(SEL.send)};return JSON.stringify({url:location.href,send:b?{disabled:b.disabled||b.getAttribute('aria-disabled'),label:b.getAttribute('aria-label')}:null,composerChars:(${composer}?.innerText||'').trim().length,alerts:t('[role=alert],[role=status],[data-sonner-toast],[role=dialog]'),body:document.body.innerText.replace(/\\s+/g,' ').slice(-600)})})()`,
+        ).catch((error: unknown) => `page state unreadable: ${String(error)}`);
+        log(`[claude-web] Page after send: ${page}`);
         throw new Error(
           "claude.ai did not open a conversation after send; prompt may not be submitted.",
         );
